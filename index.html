@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kuiz Wang vs Barter (Kawalan Kepala)</title>
+    
+    <!-- Memuatkan pustaka MediaPipe Face Landmarker melalui CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm/vision_bundle.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #4f46e5;
+            --success: #22c55e;
+            --danger: #ef4444;
+            --dark: #1e293b;
+            --light: #f8fafc;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--light);
+            color: var(--dark);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 800px;
+            width: 100%;
+            text-align: center;
+            background: white;
+            padding: 25px;
+            border-radius: 16px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            color: var(--primary);
+            margin-top: 0;
+            font-size: 1.8rem;
+        }
+
+        /* Bahagian Kamera & Maklum Balas */
+        .game-zone {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            margin: 20px 0;
+            flex-wrap: wrap;
+        }
+
+        .camera-container {
+            position: relative;
+            width: 320px;
+            height: 240px;
+            background: #e2e8f0;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 4px solid var(--primary);
+        }
+
+        #webcam {
+            width: 320px;
+            height: 240px;
+            object-fit: cover;
+            transform: scaleX(-1); /* Pantulan cermin supaya mesra pengguna */
+        }
+
+        /* Indikator Ke Tepi */
+        .tilt-indicator {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1.2rem;
+            color: white;
+            opacity: 0.7;
+            transition: opacity 0.2s;
+        }
+
+        .tilt-left { left: 0; background: var(--danger); }
+        .tilt-right { right: 0; background: var(--success); }
+        .active-tilt { opacity: 1; font-size: 1.5rem; }
+
+        /* Kotak Soalan */
+        .quiz-box {
+            background: #f1f5f9;
+            padding: 20px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            min-height: 100px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.3rem;
+            font-weight: 600;
+        }
+
+        /* Maklum Balas Jawapan */
+        .feedback-box {
+            display: none;
+            padding: 20px;
+            border-radius: 12px;
+            margin: 20px 0;
+            animation: popIn 0.3s ease;
+        }
+
+        .feedback-betul { background-color: #dcfce7; color: #15803d; border: 2px solid var(--success); }
+        .feedback-salah { background-color: #fee2e2; color: #b91c1c; border: 2px solid var(--danger); }
+
+        .explanation {
+            font-size: 1rem;
+            font-weight: normal;
+            margin-top: 10px;
+            line-height: 1.5;
+        }
+
+        button {
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+
+        button:hover { background-color: #4338ca; }
+        button:disabled { background-color: #cbd5e1; cursor: not-allowed; }
+
+        #status {
+            font-style: italic;
+            color: #64748b;
+            margin-bottom: 10px;
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.9); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Kuiz Ekonomi: Wang vs Barter 🧠🪙</h1>
+    <p>Condongkan kepala ke <strong>KANAN (Hijau) untuk YA</strong> atau ke <strong>KIRI (Merah) untuk TIDAK</strong></p>
+    
+    <div id="status">Memuatkan sistem AI penjejak wajah... Sila tunggu.</div>
+
+    <div class="game-zone">
+        <div class="camera-container">
+            <video id="webcam" autoplay playsinline></video>
+            <div id="ind-left" class="tilt-indicator tilt-left">TIDAK</div>
+            <div id="ind-right" class="tilt-indicator tilt-right">YA</div>
+        </div>
+    </div>
+
+    <div id="score-board" style="font-weight: bold; margin-bottom: 10px;">Soalan: <span id="current-q">0</span>/5 | Skor: <span id="score">0</span></div>
+
+    <div class="quiz-box" id="question-text">
+        Sila benarkan akses kamera dan tunggu sistem bersedia...
+    </div>
+
+    <div class="feedback-box" id="feedback-zone">
+        <div id="feedback-title" style="font-size: 1.5rem; font-weight: bold;"></div>
+        <div id="explanation-text" class="explanation"></div>
+        <br>
+        <button id="next-btn" onclick="nextQuestion()">Seterusnya ➔</button>
+    </div>
+</div>
+
+<script>
+    // --- DATA SOALAN KUIZ (Format Mesra Remaja) ---
+    const quizData = [
+        {
+            question: "Adakah sistem barter memerlukan 'kemahuan serentak' (double coincidence of wants) untuk urus niaga berlaku?",
+            answer: "YA",
+            explain: "Betul! Dalam sistem barter, anda hanya boleh bertukar barang jika orang itu mahukan barang anda DAN dia mempunyai barang yang anda mahukan. Ini sangat sukar!"
+        },
+        {
+            question: "Fungsi wang sebagai 'Alat Ukuran Nilai' bermaksud wang digunakan untuk membayar barangan yang dibeli secara ansuran pada masa hadapan.",
+            answer: "TIDAK",
+            explain: "Itu salah. Mengakui bayaran masa hadapan ialah fungsi 'Alat Bayaran Tertunda'. 'Alat Ukuran Nilai' bermaksud menetapkan harga barang dengan nilai yang seragam (contoh: RM10)."
+        },
+        {
+            question: "Daging kambing segar sesuai digunakan sebagai 'Alat Penyimpan Nilai' yang baik dalam sistem barter.",
+            answer: "TIDAK",
+            explain: "Tepat sekali! Barang makanan mudah rosak dan busuk, jadi ia gagal berfungsi sebagai alat penyimpan nilai yang baik berbanding wang yang tahan lama."
+        },
+        {
+            question: "Fungsi wang sebagai 'Alat Perantaraan Pertukaran' berjaya menyelesaikan masalah kesukaran membahagikan barang (divisibility) dalam sistem barter.",
+            answer: "YA",
+            explain: "Ya! Contohnya, seekor lembu sukar dibahagi dua jika anda hanya mahu membeli secangkir beras. Wang boleh dipecahkan kepada nilai lebih kecil (sen/ringgit) dengan mudah."
+        },
+        {
+            question: "Sistem barter tidak mempunyai unit akaun yang standard untuk membandingkan nilai antara seekor ayam dengan sebuah rumah.",
+            answer: "YA",
+            explain: "Betul! Tanpa wang sebagai ukuran standard, sangat pening kepala untuk mengira berapa ekor ayam yang sama nilai dengan sebuah rumah!"
+        }
+    ];
+
+    let currentIndex = 0;
+    let score = 0;
+    let canAnswer = false;
+    let faceLandmarker;
+    let lastVideoTime = -1;
+
+    const video = document.getElementById('webcam');
+    const statusText = document.getElementById('status');
+    const questionText = document.getElementById('question-text');
+    const feedbackZone = document.getElementById('feedback-zone');
+    const feedbackTitle = document.getElementById('feedback-title');
+    const explanationText = document.getElementById('explanation-text');
+    const indLeft = document.getElementById('ind-left');
+    const indRight = document.getElementById('ind-right');
+
+    // --- 1. SETUP MEDIAPIPE FACE LANDMARKER ---
+    async function initAI() {
+        try {
+            const vision = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm"
+            );
+            faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+                    delegate: "GPU"
+                },
+                outputFaceBlendshapes: false,
+                runningMode: "VIDEO",
+                numFaces: 1
+            });
+            statusText.innerText = "Sistem AI sedia. Meminta akses kamera...";
+            startCamera();
+        } catch (error) {
+            statusText.innerText = "Gagal memuatkan sistem AI. Sila semak sambungan internet.";
+            console.error(error);
+        }
+    }
+
+    // --- 2. AKSES WEBCAM ---
+    function startCamera() {
+        navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+        .then((stream) => {
+            video.srcObject = stream;
+            video.addEventListener('loadeddata', () => {
+                statusText.innerText = "Kamera aktif! Permainan bermula.";
+                canAnswer = true;
+                showQuestion();
+                window.requestAnimationFrame(predictLoop);
+            });
+        })
+        .catch((err) => {
+            statusText.innerText = "Akses kamera ditolak. Sila benarkan kamera untuk bermain.";
+            console.error(err);
+        });
+    }
+
+    // --- 3. Kitaran Penjejakan Wajah (Looping) ---
+    async function predictLoop() {
+        if (video.currentTime !== lastVideoTime) {
+            lastVideoTime = video.currentTime;
+            
+            if (faceLandmarker && video.readyState >= 2) {
+                const results = faceLandmarker.detectForVideo(video, performance.now());
+                
+                if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+                    processHeadTilt(results.faceLandmarks[0]);
+                } else {
+                    resetIndicators();
+                }
+            }
+        }
+        window.requestAnimationFrame(predictLoop);
+    }
+
+    // --- 4. PEMPROSESAN CONDONG KEPALA ---
+    function processHeadTilt(landmarks) {
+        // ID Titik MediaPipe: 33 (Mata Kiri Wajah), 263 (Mata Kanan Wajah)
+        // Nota: Oleh sebab kamera dipantulkan (mirroring), kedudukan kiri/kanan pada skrin berubah.
+        const leftEye = landmarks[33];
+        const rightEye = landmarks[263];
+
+        // Kira perbezaan kedudukan menegak (Y) antara kedua-dua mata
+        const yDiff = leftEye.y - rightEye.y;
+        
+        // Nilai ambang (threshold) condong kepala (boleh diubahsuai mengikut kesesuaian)
+        const threshold = 0.04; 
+
+        if (canAnswer) {
+            if (yDiff > threshold) {
+                // Kepala condong ke KANAN user (Skrin menunjukkan condong ke arah hijau)
+                indRight.classList.add('active-tilt');
+                indLeft.classList.remove('active-tilt');
+                checkAnswer("YA");
+            } else if (yDiff < -threshold) {
+                // Kepala condong ke KIRI user (Skrin menunjukkan condong ke arah merah)
+                indLeft.classList.add('active-tilt');
+                indRight.classList.remove('active-tilt');
+                checkAnswer("TIDAK");
+            } else {
+                resetIndicators();
+            }
+        }
+    }
+
+    function resetIndicators() {
+        indLeft.classList.remove('active-tilt');
+        indRight.classList.remove('active-tilt');
+    }
+
+    // --- 5. LOGIK PERMAINAN ---
+    function showQuestion() {
+        if (currentIndex < quizData.length) {
+            document.getElementById('current-q').innerText = currentIndex + 1;
+            questionText.innerText = quizData[currentIndex].question;
+            feedbackZone.style.display = 'none';
+            resetIndicators();
+            canAnswer = true;
+        } else {
+            // Tamat Permainan
+            questionText.innerText = `Tahniah! Anda telah selesai menjawab. Skor Akhir: ${score}/${quizData.length}`;
+            feedbackZone.style.display = 'none';
+            canAnswer = false;
+        }
+    }
+
+    function checkAnswer(userSelection) {
+        canAnswer = false; // Kunci jawapan supaya tidak berulang
+        const currentData = quizData[currentIndex];
+        
+        feedbackZone.style.display = 'block';
+        explanationText.innerText = currentData.explain;
+
+        if (userSelection === currentData.answer) {
+            score++;
+            document.getElementById('score').innerText = score;
+            feedbackZone.className = "feedback-box feedback-betul";
+            feedbackTitle.innerText = "🎉 BETUL!";
+        } else {
+            feedbackZone.className = "feedback-box feedback-salah";
+            feedbackTitle.innerText = "❌ CUBA LAGI!";
+        }
+    }
+
+    function nextQuestion() {
+        currentIndex++;
+        showQuestion();
+    }
+
+    // Mulakan aplikasi sebaik sahaja halaman dimuatkan
+    window.onload = initAI;
+</script>
+
+</body>
+</html>
